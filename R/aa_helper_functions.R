@@ -1286,7 +1286,10 @@ unique_call_id <- function(entire_session = FALSE, match_fn = NULL) {
   # combination of environment ID (such as "0x7fed4ee8c848")
   # and relevant system call (where 'match_fn' is being called in)
   calls <- sys.calls()
-  in_test <- any(as.character(calls[[1]]) %like_case% "run_test_dir|run_test_file|test_all|tinytest|test_package|testthat", na.rm = TRUE)
+  # testthat sets TESTTHAT=true however the tests are run (R CMD check via test_check(), devtools::test(), test_local(),
+  # covr, etc.); the call names are for tinytest and older test runners
+  in_test <- identical(Sys.getenv("TESTTHAT"), "true") ||
+    any(as.character(calls[[1]]) %like_case% "run_test_dir|run_test_file|test_all|tinytest|test_package|testthat", na.rm = TRUE)
   if (!isTRUE(in_test) && !is.null(match_fn)) {
     for (i in seq_len(length(calls))) {
       call_clean <- gsub("[^a-zA-Z0-9_().-]", "", as.character(calls[[i]]), perl = TRUE)
@@ -1857,6 +1860,20 @@ if (getRversion() < "3.3.0") {
       }
       paste0(replicate(times, x), collapse = "")
     }, list(x = x, times = times), MoreArgs = list()), use.names = FALSE)
+  }
+  # startsWith() and endsWith() as in the backports package
+  startsWith <- function(x, prefix) {
+    if (!is.character(x) || !is.character(prefix)) {
+      stop("non-character object(s)")
+    }
+    suppressWarnings(substr(x, 1L, nchar(prefix)) == prefix)
+  }
+  endsWith <- function(x, suffix) {
+    if (!is.character(x) || !is.character(suffix)) {
+      stop("non-character object(s)")
+    }
+    n <- nchar(x)
+    suppressWarnings(substr(x, n - nchar(suffix) + 1L, n) == suffix)
   }
 }
 

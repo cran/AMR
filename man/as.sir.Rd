@@ -47,7 +47,7 @@ is_sir_eligible(x, threshold = 0.05)
   reference_data = AMR::clinical_breakpoints,
   substitute_missing_r_breakpoint = getOption("AMR_substitute_missing_r_breakpoint",
     FALSE),
-  include_screening = getOption("AMR_include_screening", FALSE),
+  include_screening = getOption("AMR_include_screening", NULL),
   include_PKPD = getOption("AMR_include_PKPD", TRUE),
   breakpoint_type = getOption("AMR_breakpoint_type", "human"),
   host = NULL,
@@ -55,6 +55,7 @@ is_sir_eligible(x, threshold = 0.05)
   verbose = FALSE,
   info = interactive(),
   conserve_capped_values = NULL,
+  site = NULL,
   ...
 )
 
@@ -69,13 +70,14 @@ is_sir_eligible(x, threshold = 0.05)
   reference_data = AMR::clinical_breakpoints,
   substitute_missing_r_breakpoint = getOption("AMR_substitute_missing_r_breakpoint",
     FALSE),
-  include_screening = getOption("AMR_include_screening", FALSE),
+  include_screening = getOption("AMR_include_screening", NULL),
   include_PKPD = getOption("AMR_include_PKPD", TRUE),
   breakpoint_type = getOption("AMR_breakpoint_type", "human"),
   host = NULL,
   language = get_AMR_locale(),
   verbose = FALSE,
   info = interactive(),
+  site = NULL,
   ...
 )
 
@@ -91,7 +93,7 @@ is_sir_eligible(x, threshold = 0.05)
   reference_data = AMR::clinical_breakpoints,
   substitute_missing_r_breakpoint = getOption("AMR_substitute_missing_r_breakpoint",
     FALSE),
-  include_screening = getOption("AMR_include_screening", FALSE),
+  include_screening = getOption("AMR_include_screening", NULL),
   include_PKPD = getOption("AMR_include_PKPD", TRUE),
   breakpoint_type = getOption("AMR_breakpoint_type", "human"),
   host = NULL,
@@ -99,7 +101,8 @@ is_sir_eligible(x, threshold = 0.05)
   verbose = FALSE,
   info = interactive(),
   parallel = FALSE,
-  conserve_capped_values = NULL
+  conserve_capped_values = NULL,
+  site = NULL
 )
 
 sir_interpretation_history(clean = FALSE)
@@ -165,7 +168,7 @@ The default \code{"standard"} setting ensures cautious handling of uncertain val
 
 \item{substitute_missing_r_breakpoint}{A \link{logical} to indicate that a missing clinical breakpoints for R (resistant) must be substituted with R - the default is \code{FALSE}. Some (especially CLSI) breakpoints only have a breakpoint for S, meaning that the outcome can only be \code{"S"} or \code{NA}. Setting this to \code{TRUE} will convert the \code{NA}s in these cases to \code{"R"}. Can also be set with the package option \code{\link[=AMR-options]{AMR_substitute_missing_r_breakpoint}}.}
 
-\item{include_screening}{A \link{logical} to indicate that clinical breakpoints for screening are allowed - the default is \code{FALSE}. Can also be set with the package option \code{\link[=AMR-options]{AMR_include_screening}}.}
+\item{include_screening}{A \link{logical} to indicate that clinical breakpoints for screening are allowed. At default (\code{NULL}, can be set with the package option \code{\link[=AMR-options]{AMR_include_screening}}), these are only used for screening agents, e.g. \code{FOX-S}, but not for regular agents, e.g. \code{FOX}. Use \code{TRUE} to also use them for regular agents (with \code{FOX} then taking the breakpoints of \code{FOX-S}), and \code{FALSE} to never use them, which gives \code{NA} with a note for a screening agent.}
 
 \item{include_PKPD}{A \link{logical} to indicate that PK/PD clinical breakpoints must be applied as a last resort - the default is \code{TRUE}. Can also be set with the package option \code{\link[=AMR-options]{AMR_include_PKPD}}.}
 
@@ -178,6 +181,8 @@ The default \code{"standard"} setting ensures cautious handling of uncertain val
 \item{verbose}{A \link{logical} to indicate that all notes should be printed during interpretation of MIC values or disk diffusion values.}
 
 \item{conserve_capped_values}{Deprecated, use \code{capped_mic_handling} instead.}
+
+\item{site}{The site or route that the isolate is interpreted for: a \link{character} vector of length 1 or \code{length(x)} (one site per isolate), or a column name. It accepts the codes \code{"systemic"}, \code{"iv"}, \code{"meningitis"}, \code{"endocarditis"}, \code{"pneumonia"}, \code{"mastitis"}, \code{"respiratory"}, \code{"metritis"}, \code{"genital"}, \code{"intestinal"}, \code{"other"}, \code{"non-meningitis"}, \code{"non-endocarditis"}, \code{"non-pneumonia"}, \code{"extraintestinal"}, \code{"soft tissue"}, \code{"skin"}, \code{"wounds"}, \code{"inhaled"}, \code{"oral"}, \code{"prophylaxis"}, \code{"uti"}, \code{"topical"} and \code{"decolonisation"}, as well as every site as used in the \link{clinical_breakpoints} data set, e.g. \code{"Intravenous"} or \code{"Uncomplicated urinary tract infection"}, all case-insensitive. Sites can be combined with a comma, e.g. \code{"iv, meningitis"}. \code{"decolonisation"} (nasal decolonisation) implies \code{"topical"}. If \code{site} is \code{NA} (default), any breakpoint matching all other criteria can apply, taken from most to least systemic site in the order just given; a breakpoint without a site takes the position of \code{"other"}, as both mean any site that is not listed next to it. If \code{site} is set, a breakpoint for a contradicting site is left out, e.g. \code{"meningitis"} leaves out \code{Non-meningitis}, while a breakpoint without a site still applies (except for \code{"topical"}, see below). \code{"other"} leaves out every breakpoint limited to an indication, and prefers a breakpoint without a site. Of the breakpoints that fit, the one that holds most of the sites set is preferred, e.g. \code{"topical, decolonisation"} prefers \verb{Topical, Nasal decolonisation} over \code{Topical}. Related sites do not contradict each other: \code{"pneumonia"} and \code{"respiratory"}, \code{"metritis"} and \code{"genital"}, and \code{"soft tissue"}, \code{"skin"} and \code{"wounds"}. The code \code{"mastitis"} includes \verb{Mammary gland}, and \code{"wounds"} includes \code{Abscesses}. The result is \code{NA} if only contradicting sites are available, also when PK/PD breakpoints exist. Breakpoints for topical use (site \code{Topical}) are only used with \code{site = "topical"}, and \code{site = "topical"} only uses these, so the result is \code{NA} if no breakpoint for topical use is available, even if a systemic breakpoint is. Note that these are mostly cut-off values and not clinical breakpoints, see \emph{Topical Use} below. All choices are noted in \code{\link[=sir_interpretation_history]{sir_interpretation_history()}}.}
 
 \item{col_mo}{Column name of the names or codes of the microorganisms (see \code{\link[=as.mo]{as.mo()}}) - the default is the first column of class \code{\link{mo}}. Values will be coerced using \code{\link[=as.mo]{as.mo()}}.}
 
@@ -261,6 +266,23 @@ It is also possible to set the default guideline with the package option \code{\
   # or to reset:
   options(AMR_guideline = NULL)
 }\if{html}{\out{</div>}}
+}
+
+\subsection{Topical Use}{
+
+EUCAST has not been able to determine clinical breakpoints for topical use. Its table for topical agents therefore holds \emph{screening cut-off values} instead, which separate isolates with acquired resistance from wild-type isolates, but do not predict the clinical outcome of topical treatment. In the \link{clinical_breakpoints} data set, these are stored under the regular agent, e.g. \code{GEN} or \code{FUS}, with site \code{Topical}. Their interpretations are also returned as \code{"S"} and \code{"R"}, but are no clinical categories. The only clinical breakpoints for topical use are those of mupirocin (\code{MUP}) for nasal decolonisation of \emph{Staphylococcus aureus}, which have the site \verb{Topical, Nasal decolonisation} and are used with \code{site = "decolonisation"} (or \code{"topical, decolonisation"}). With \code{site = "topical"} alone, the topical cut-off value of mupirocin is used.
+
+Values for topical use are only applied with \code{site = "topical"}, which then never falls back to a systemic breakpoint:\tabular{lll}{
+   Available for the agent and microorganism \tab \code{as.sir()} \tab \code{as.sir(site = "topical")} \cr
+   Only a systemic breakpoint \tab Systemic breakpoint \tab \code{NA} \cr
+   Only a value for topical use \tab \code{NA} \tab Value for topical use \cr
+   Both \tab Systemic breakpoint \tab Value for topical use \cr
+}
+
+
+For example, for \emph{S. aureus} and mupirocin in EUCAST 2020 to 2023, \code{site = "topical"} uses the topical cut-off value (S <= 1, R > 1 mg/L), and \code{site = "decolonisation"} the breakpoints for nasal decolonisation (S <= 1, R > 256 mg/L).
+
+Screening agents on the EUCAST table for topical agents (nalidixic acid, norfloxacin and pefloxacin, to screen for fluoroquinolone resistance) are stored under their screening agent with site \verb{Topical, Screen}, and follow \code{include_screening} like every screening agent. Every use of a value for topical use is noted in \code{\link[=sir_interpretation_history]{sir_interpretation_history()}}.
 }
 
 \subsection{Working with Veterinary Breakpoints}{

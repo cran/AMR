@@ -27,7 +27,7 @@
 # how to conduct AMR data analysis: https://amr-for-r.org              #
 # ==================================================================== #
 
-#' Transform Input to an Antibiotic ID
+#' Transform Input to an Antimicrobial Drug ID
 #'
 #' Use this function to determine the antimicrobial drug code of one or more antimicrobials. The data set [antimicrobials] will be searched for abbreviations, official names and synonyms (brand names).
 #' @param x A [character] vector to determine to antibiotic ID.
@@ -321,6 +321,17 @@ as.ab <- function(x, flag_multiple_results = TRUE, language = get_AMR_locale(), 
     if (length(found) > 0) {
       x_new[i] <- note_if_more_than_one_found(found, i, from_text)
       next
+    }
+
+    # combination written as parts, e.g. "Pip-Tazo": the antimicrobials found in the text together form a known combination, in the given or reversed order
+    if (length(from_text) > 1) {
+      parts <- ab_name(from_text, language = NULL, tolower = TRUE)
+      combined <- generalise_antibiotic_name(c(paste(parts, collapse = "/"), paste(rev(parts), collapse = "/")))
+      combined <- combined[combined %in% AMR_env$AB_lookup$generalised_name]
+      if (length(combined) > 0) {
+        x_new[i] <- AMR_env$AB_lookup$ab[match(combined[1], AMR_env$AB_lookup$generalised_name)]
+        next
+      }
     }
 
     # length of input is quite long, and Levenshtein distance is only max 2

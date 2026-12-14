@@ -1,6 +1,6 @@
 Package: AMR
-Version: 3.1.0
-Date: 2026-10-16
+Version: 3.1.1
+Date: 2026-12-14
 Title: Antimicrobial Resistance Data Analysis
 Description: Functions to simplify and standardise antimicrobial resistance (AMR)
   data analysis and to work with microbial and antimicrobial properties by
@@ -48,9 +48,9 @@ BugReports: https://github.com/msberends/AMR/issues
 License: GPL-2 | file LICENSE
 Encoding: UTF-8
 LazyData: true
-Config/roxygen2/version: 8.1.0
+Config/roxygen2/version: 8.1.2
 NeedsCompilation: no
-Packaged: 2026-10-16 10:22:50 UTC; m.s.berends
+Packaged: 2026-12-14 16:38:53 UTC; m.s.berends
 Author: Matthijs S. Berends [aut, cre] (ORCID:
     <https://orcid.org/0000-0001-7620-1800>),
   Dennis Souverein [aut, ctb] (ORCID:
@@ -89,4 +89,4 @@ Author: Matthijs S. Berends [aut, cre] (ORCID:
   Corinna Glasner [ths] (ORCID: <https://orcid.org/0000-0003-1241-1328>)
 Maintainer: Matthijs S. Berends <m.s.berends@umcg.nl>
 Repository: CRAN
-Date/Publication: 2026-10-16 12:10:02 UTC
+Date/Publication: 2026-12-14 20:50:18 UTC

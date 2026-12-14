@@ -63,10 +63,12 @@ test_that("test-data.R", {
   )
 
   # check valid disks/MICs
-  # rows without any breakpoint are EUCAST's blocking rows ("no breakpoint" for that organism), which must state their reason
+  # rows without any breakpoint are blocking rows ("no breakpoint" for that organism), which must state their reason; they are EUCAST's, or the CLSI 2011-2019 Enterobacterales rows of breakpoints missing from WHONET AMRIE (#335)
   is_blocking <- is.na(clinical_breakpoints$breakpoint_S) & is.na(clinical_breakpoints$breakpoint_R)
   expect_true(all(grepl("^\\[No breakpoint\\] ", clinical_breakpoints$note[is_blocking])))
-  expect_true(all(clinical_breakpoints$guideline[is_blocking] %like% "EUCAST"))
+  is_blocking_clsi <- is_blocking & clinical_breakpoints$guideline %in% paste("CLSI", 2011:2019)
+  expect_true(all(clinical_breakpoints$guideline[is_blocking & !is_blocking_clsi] %like% "EUCAST"))
+  expect_true(all(clinical_breakpoints$mo[is_blocking_clsi] == "B_[ORD]_ENTRBCTR" & grepl("#335", clinical_breakpoints$note[is_blocking_clsi], fixed = TRUE)))
   expect_false(anyNA(as.mic(clinical_breakpoints[which(clinical_breakpoints$method == "MIC" & clinical_breakpoints$ref_tbl != "ECOFF" & !is_blocking), "breakpoint_S", drop = TRUE])))
   expect_true(anyNA(as.mic(clinical_breakpoints[which(clinical_breakpoints$method == "MIC" & clinical_breakpoints$ref_tbl != "ECOFF" & !is_blocking), "breakpoint_R", drop = TRUE])))
   # zone diameters without S category in the guideline (e.g. CLSI for fluconazole in C. glabrata) only have an R breakpoint, and must state this
@@ -547,6 +549,25 @@ test_that("intrinsic_resistant: synonyms have exactly the resistances of their c
   expect_true(length(absent) == 0, info = paste("Current names missing while their synonym is listed:", describe_mo(absent)))
 })
 
+test_that("intrinsic_resistant: species groups have the resistances shared by all their species", {
+  skip_on_cran()
+  ir_keys <- paste(intrinsic_resistant$mo, intrinsic_resistant$ab)
+  groups <- microorganisms.groups[which(microorganisms$rank[match(microorganisms.groups$mo, microorganisms$mo)] == "species"), , drop = FALSE]
+  groups_species <- split(as.character(groups$mo), as.character(groups$mo_group))
+  missing <- unlist(Map(function(group, species) {
+    abx <- unique(as.character(intrinsic_resistant$ab[intrinsic_resistant$mo %in% species]))
+    abx <- abx[vapply(abx, function(ab) all(paste(species, ab) %in% ir_keys), logical(1))]
+    if (length(abx) == 0) {
+      return(NULL)
+    }
+    abx <- abx[!paste(group, abx) %in% ir_keys]
+    if (length(abx) > 0) paste0(group, " (", paste(abx, collapse = ", "), ")")
+  }, names(groups_species), groups_species), use.names = FALSE)
+  expect_true(length(missing) == 0, info = paste("Species groups missing resistances shared by all their species:", paste(missing, collapse = "; ")))
+  # Enterobacter cloacae complex (#338)
+  expect_true(all(mo_is_intrinsic_resistant(rep("B_ENTRBC_CLOC-C", 2), ab = c("AMX", "AMC"))))
+})
+
 test_that("interpretive rules name organisms that exist", {
   skip_on_cran()
   r <- AMR:::INTERPRETIVE_RULES_DF
@@ -582,6 +603,173 @@ test_that("microorganisms.codes: unique codes for existing names", {
   expect_true(all(is.na(microorganisms.codes$source) | grepl("^WHONET \\(.+\\)$", microorganisms.codes$source)))
 })
 
+test_that("clinical_breakpoints: screening tests are under screening agents (#328)", {
+  skip_on_cran()
+  cb <- as.data.frame(clinical_breakpoints, stringsAsFactors = FALSE)
+  ab <- as.character(cb$ab)
+  year <- as.integer(gsub("[^0-9]", "", cb$guideline))
+  is_regular <- !grepl("-S$", ab)
+  # no regular agent has a screening site
+  expect_false(any(is_regular & grepl("screen", cb$site, ignore.case = TRUE)))
+  expect_true(all(c("FOX-S", "OXA-S", "NAL-S", "NOR-S", "PEF-S", "PEN-S", "TCY-S", "ERY-S", "GEH-S", "STH-S") %in% ab))
+  # all codes of screening agents are valid, without an ATC code
+  screening_agents <- subset(AMR::antimicrobials, grepl("-S$", ab))
+  expect_true(all(unique(ab[!is_regular]) %in% screening_agents$ab))
+  expect_true(all(grepl("screening test$", screening_agents$name)))
+  # every screening agent holds rows, so none is left without a meaning (#347)
+  expect_true(all(screening_agents$ab[!screening_agents$ab %in% c("BLA-S", "CLI-S", "CTX-S")] %in% ab))
+  # the high-level aminoglycoside tests are under GEH-S and STH-S, not under GEH and STH themselves, which are still valid (#347)
+  expect_false(any(ab %in% c("GEH", "STH", "GEN-S", "STR1-S")))
+  expect_true(all(c("GEH", "STH") %in% AMR::antimicrobials$ab))
+  expect_false(any(c("GEN-S", "STR1-S") %in% AMR::antimicrobials$ab))
+  expect_true(all(cb$site[ab %in% c("GEH-S", "STH-S") & cb$guideline %like% "EUCAST" & year >= 2019] %in% "Screen"))
+  # topical cut-off values are under the regular agent, with site "Topical" (#347)
+  topical <- cb[cb$site %in% "Topical", , drop = FALSE]
+  expect_true(all(c("GEN", "TOB", "CIP", "FUS", "MUP") %in% as.character(topical$ab)))
+  expect_false(any(grepl("-S$", as.character(topical$ab))))
+  # only the screening agents of the topical table have "Topical, Screen"
+  expect_true(all(as.character(cb$ab[cb$site %in% "Topical, Screen"]) %in% c("NAL-S", "NOR-S", "PEF-S")))
+  # explicit lists: moved
+  human <- cb$type == "human"
+  expect_false(any(human & cb$guideline %like% "EUCAST" & year %in% 2012:2018 & ab == "FOX" & cb$method == "MIC" & as.character(cb$mo) %in% c("B_STPHY_AURS", "B_STPHY_LGDN")))
+  expect_false(any(human & cb$guideline %like% "CLSI" & ab == "FOX" & mo_genus(cb$mo, keep_synonyms = TRUE, language = NULL) %in% "Staphylococcus"))
+  expect_false(any(human & cb$guideline %like% "CLSI" & year >= 2015 & ab == "PEF" & mo_genus(cb$mo, keep_synonyms = TRUE, language = NULL) %in% "Salmonella"))
+  # explicit list: stays under the regular agent, also as decided in the issue
+  expect_true(any(human & cb$guideline == "EUCAST 2013" & ab == "NAL" & cb$method == "DISK"))
+  expect_true(any(human & cb$guideline == "CLSI 2026" & ab == "OXA" & as.character(cb$mo) == "B_STRPT_PNMN" & cb$method == "DISK"))
+  # rows that are a clinical breakpoint and a screen are under both (from EUCAST 2023)
+  ery <- function(agent) cb[human & cb$guideline == "EUCAST 2026" & ab == agent & as.character(cb$mo) == "B_MRXLL_CTRR" & cb$method == "DISK", c("breakpoint_S", "breakpoint_R"), drop = FALSE]
+  expect_true(nrow(ery("ERY")) > 0)
+  expect_identical(unname(as.list(ery("ERY-S"))), unname(as.list(ery("ERY"))))
+})
+
+test_that("clinical_breakpoints: every blocking row of EUCAST has an effect (#326)", {
+  skip_on_cran()
+  cb <- as.data.frame(clinical_breakpoints, stringsAsFactors = FALSE)
+  cb <- cb[cb$type == "human" & grepl("EUCAST 20(19|2[0-9])", cb$guideline), , drop = FALSE]
+  is_blocking <- is.na(cb$breakpoint_S) & is.na(cb$breakpoint_R)
+  key <- paste(cb$guideline, cb$ab, cb$method)
+  # a blocking row needs a breakpoint to block, for all years
+  has_breakpoint <- key %in% key[!is_blocking]
+  wrong <- unique(key[is_blocking & !has_breakpoint])
+  expect_true(length(wrong) == 0, info = paste("no breakpoints to block:", toString(utils::head(wrong, 20))))
+  # and as.sir() must give another result without it, for the latest guideline; all years are checked during the build
+  latest <- paste0("EUCAST ", max(as.integer(gsub("[^0-9]", "", cb$guideline))))
+  for (k in unique(key[is_blocking & cb$guideline == latest])) {
+    group <- cb[key == k, , drop = FALSE]
+    for (i in which(is.na(group$breakpoint_S) & is.na(group$breakpoint_R))) {
+      expect_true(AMR:::blocking_row_is_needed(i, group), info = paste(k, group$mo[i], group$site[i]))
+    }
+  }
+  # the definition itself, on a constructed set of rows
+  rows <- cb[cb$guideline == latest & as.character(cb$ab) == "CTX" & cb$method == "MIC" & as.character(cb$mo) == "B_VIBRI_CHLR" & cb$type == "human", , drop = FALSE][1, ]
+  rows$mo <- as.mo("Vibrio", info = FALSE)
+  rows$rank_index <- 3
+  blocker <- rows
+  blocker$mo <- as.mo("Vibrio fluvialis", info = FALSE)
+  blocker$rank_index <- 2.1
+  blocker$breakpoint_S <- NA_real_
+  blocker$breakpoint_R <- NA_real_
+  group <- rbind(rows, blocker)
+  expect_true(AMR:::blocking_row_is_needed(2, group))
+  expect_false(AMR:::blocking_row_is_needed(1, blocker))
+})
+
+test_that("clinical_breakpoints: EUCAST breakpoints of Vibrio are for the species that EUCAST states", {
+  skip_on_cran()
+  cb <- as.data.frame(clinical_breakpoints, stringsAsFactors = FALSE)
+  cb$mo <- as.character(cb$mo)
+  cb <- cb[cb$type == "human" & cb$guideline %in% paste("EUCAST", 2022:2026), , drop = FALSE]
+  species <- as.character(as.mo(c("Vibrio alginolyticus", "Vibrio cholerae", "Vibrio fluvialis", "Vibrio parahaemolyticus", "Vibrio vulnificus"), info = FALSE))
+  vibrio <- cb[grepl("^B_VIBRI", cb$mo), , drop = FALSE]
+  expect_identical(sort(unique(vibrio$mo)), sort(species))
+  has_values <- !is.na(vibrio$breakpoint_S) | !is.na(vibrio$breakpoint_R)
+  expect_true(all(grepl("Breakpoints are valid for V. alginolyticus", vibrio$note[has_values], fixed = TRUE)))
+  # all species have the same breakpoints per year, apart from the IE of cefotaxime for V. fluvialis
+  key <- paste(vibrio$guideline, vibrio$ab, vibrio$method, vibrio$breakpoint_S, vibrio$breakpoint_R)[has_values & !(vibrio$ab == "CTX")]
+  expect_true(all(table(key) == 5))
+  expect_false(any(has_values & vibrio$ab == "CTX" & vibrio$mo == as.character(as.mo("Vibrio fluvialis", info = FALSE))))
+})
+
+test_that("clinical_breakpoints: EUCAST breakpoints stated in the Notes (#329)", {
+  skip_on_cran()
+  cb <- as.data.frame(clinical_breakpoints, stringsAsFactors = FALSE)
+  cb <- cb[cb$type == "human", , drop = FALSE]
+  bp <- function(guideline, ab, mo, method, site = NULL) {
+    x <- cb[cb$guideline == guideline & as.character(cb$ab) == ab & as.character(cb$mo) == as.character(as.mo(mo, info = FALSE)) & cb$method == method, , drop = FALSE]
+    if (!is.null(site)) {
+      x <- x[x$site %in% site, , drop = FALSE]
+    }
+    c(x$breakpoint_S, x$breakpoint_R)
+  }
+  # oxacillin disk for S. pseudintermedius and related species
+  expect_identical(bp("EUCAST 2019", "OXA-S", "S. pseudintermedius", "DISK"), c(20, 20))
+  expect_identical(bp("EUCAST 2026", "OXA-S", "S. pseudintermedius", "DISK"), c(20, 20))
+  # oxacillin MIC for coagulase-negative staphylococci, not for the species excluded by EUCAST
+  expect_identical(bp("EUCAST 2026", "OXA-S", "B_STPHY_CONS", "MIC"), c(0.25, 0.25))
+  expect_identical(bp("EUCAST 2026", "OXA-S", "S. lugdunensis", "MIC"), c(NA_real_, NA_real_))
+  expect_identical(bp("EUCAST 2026", "OXA-S", "S. saprophyticus", "MIC"), c(NA_real_, NA_real_))
+  # hedged statements are not taken over
+  expect_false(any(as.character(cb$ab) == "OXA-S" & as.character(cb$mo) == "B_STPHY_AURS" & cb$method == "MIC" & !is.na(cb$breakpoint_R)))
+  # mupirocin for nasal decolonisation, which changed over the years
+  expect_identical(bp("EUCAST 2023", "MUP", "S. aureus", "MIC", "Topical, Nasal decolonisation"), c(1, 256))
+  expect_identical(bp("EUCAST 2023", "MUP", "S. aureus", "DISK", "Topical, Nasal decolonisation"), c(30, 18))
+  expect_identical(bp("EUCAST 2026", "MUP", "S. aureus", "MIC", "Topical, Nasal decolonisation"), c(1, 1))
+  expect_identical(bp("EUCAST 2026", "MUP", "S. aureus", "DISK", "Topical, Nasal decolonisation"), c(30, 30))
+  # next to the topical cut-off value of the same cell, as in AMR 3.1.0 (#347)
+  expect_identical(bp("EUCAST 2023", "MUP", "S. aureus", "MIC", "Topical"), c(1, 1))
+  expect_identical(bp("EUCAST 2023", "MUP", "S. aureus", "DISK", "Topical"), c(30, 30))
+  # meropenem in other infections than meningitis for N. meningitidis, stated in EUCAST 2021
+  expect_identical(bp("EUCAST 2021", "MEM", "N. meningitidis", "MIC", "Non-meningitis"), c(0.25, 0.25))
+  # Bacteroides extends to these taxa for both methods, unlike H. influenzae, which extends for MIC only
+  for (g in paste("EUCAST", 2023:2026)) {
+    for (to in c("Parabacteroides", "Phocaeicola dorei", "Phocaeicola vulgatus")) {
+      for (m in c("MIC", "DISK")) {
+        from_rows <- cb[cb$guideline == g & as.character(cb$mo) == "B_BCTRD" & cb$method == m & !is.na(cb$breakpoint_S), , drop = FALSE]
+        to_rows <- cb[cb$guideline == g & as.character(cb$mo) == as.character(as.mo(to, info = FALSE)) & cb$method == m & !is.na(cb$breakpoint_S), , drop = FALSE]
+        expect_true(nrow(from_rows) > 0, info = paste(g, m))
+        expect_true(all(as.character(from_rows$ab) %in% as.character(to_rows$ab)), info = paste(g, to, m))
+      }
+    }
+  }
+  expect_false(any(as.character(cb$mo) == "B_HMPHL_PRNF" & cb$method == "DISK" & cb$guideline %like% "EUCAST 202" & !is.na(cb$breakpoint_S)))
+})
+
+test_that("clinical_breakpoints: no EUCAST breakpoints in brackets (#327)", {
+  skip_on_cran()
+  expect_false(any(grepl("brackets", clinical_breakpoints$note, fixed = TRUE)))
+  expect_false(any(grepl("[( )]", clinical_breakpoints$note, fixed = TRUE)))
+  # e.g., systemic amikacin for Enterobacterales in EUCAST 2026, with only the breakpoint for infections originating from the urinary tract left
+  amk <- subset(clinical_breakpoints, guideline == "EUCAST 2026" & type == "human" & ab == "AMK" & method == "MIC" & mo == "B_[ORD]_ENTRBCTR")
+  expect_identical(nrow(amk), 1L)
+  expect_true(amk$uti)
+})
+
+test_that("clinical_breakpoints: EUCAST MIC breakpoints are the dilutions EUCAST means (#331)", {
+  skip_on_cran()
+  cb <- as.data.frame(clinical_breakpoints, stringsAsFactors = FALSE)
+  cb <- cb[cb$method == "MIC" & cb$guideline %like% "EUCAST", , drop = FALSE]
+  expect_true(nrow(cb) > 0)
+  lowest_level <- as.double(as.mic(levels(as.mic(1))[1]))
+  # EUCAST's shortened notations and its off-scale value do not occur
+  for (value in c(0.06, 0.03, 0.001)) {
+    wrong <- which(cb$breakpoint_S == value | cb$breakpoint_R == value)
+    expect_true(length(wrong) == 0, info = paste("EUCAST MIC breakpoint", value, "in", paste(unique(cb$guideline[wrong]), collapse = ", ")))
+  }
+  # every value below 0.25 mg/L is a dilution level of this package, with a note
+  low <- (!is.na(cb$breakpoint_S) & cb$breakpoint_S < 0.25) | (!is.na(cb$breakpoint_R) & cb$breakpoint_R < 0.25)
+  expect_true(all(c(cb$breakpoint_S[low], cb$breakpoint_R[low]) %in% c(NA, 0.125, 0.064, 0.032, 0.016, 0.008, 0.004, 0.002, lowest_level, 0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512)))
+  in_notation <- cb$breakpoint_S %in% c(0.125, 0.064, 0.032, 0.016, 0.008, 0.004, 0.002) | cb$breakpoint_R %in% c(0.125, 0.064, 0.032, 0.016, 0.008, 0.004, 0.002)
+  expect_true(all(grepl("[MIC notation]", cb$note[in_notation], fixed = TRUE)))
+  off_scale <- cb$type != "ECOFF" & cb$breakpoint_S %in% lowest_level
+  expect_true(any(off_scale))
+  expect_true(all(grepl("[Off-scale breakpoint]", cb$note[off_scale], fixed = TRUE)))
+  # e.g., benzylpenicillin for group A streptococci in v16.1: printed as 0.03 mg/L
+  pen <- cb[cb$guideline == "EUCAST 2026" & cb$type == "human" & cb$ab == "PEN" & cb$mo == "B_STRPT_GRPA", , drop = FALSE]
+  expect_identical(unique(pen$breakpoint_S), 0.032)
+  expect_match(pen$note, "0.03 mg/L (i.e., 0.03125 mg/L) as 0.032 mg/L", fixed = TRUE)
+})
+
 test_that("clinical_breakpoints: consistent and unambiguous", {
   skip_on_cran()
   cb <- clinical_breakpoints
@@ -604,6 +792,9 @@ test_that("clinical_breakpoints: consistent and unambiguous", {
   expected <- c("subspecies" = 1, "species" = 2, "species group" = 2.5, "genus" = 3, "family" = 4, "order" = 5)[rank]
   wrong <- which(!is.na(expected) & floor(cb$rank_index * 2) / 2 != expected & cb$rank_index != expected)
   expect_true(length(wrong) == 0, info = paste("rank_index does not match the rank:", describe_mo(unique(cb$mo[wrong]))))
+  # anaerobes are more specific than a Gram stain, with or without the 0.1 of a blocking row
+  expect_true(all(cb$rank_index[grepl("^B_ANAER", cb$mo)] %in% c(5.5, 5.6)))
+  expect_true(all(cb$rank_index[cb$mo %in% c("B_GRAMN", "B_GRAMP")] %in% c(6, 6.1)))
 })
 
 test_that("antimicrobials: unique and well-formed", {
@@ -655,4 +846,17 @@ test_that("clinical_breakpoints: WHONET codes that are another agent here are re
   expect_true(all(as.mo(c("Haemophilus influenzae", "Moraxella catarrhalis")) %in% rxt_2011$mo))
   cxm_2011 <- cb[cb$guideline == "EUCAST 2011" & cb$ab == "CXM" & cb$method == "MIC" & cb$mo %in% as.mo(c("Haemophilus influenzae", "Moraxella catarrhalis")), , drop = FALSE]
   expect_true(all(cxm_2011$breakpoint_R == 2))
+})
+
+test_that("antimicrobials: every antimicrobial with an ATC code has its ATC groups (#340)", {
+  skip_on_cran()
+  ab <- AMR::antimicrobials
+  has_atc <- vapply(FUN.VALUE = logical(1), ab$atc, function(x) any(!is.na(x) & x != ""))
+  expect_identical(as.character(ab$ab[has_atc & (is.na(ab$atc_group1) | is.na(ab$atc_group2))]), character(0))
+  # the reported examples, and groups that were wrong or outdated before (#340)
+  expect_identical(ab_atc_group1(c("OMC", "CPT"), language = NULL), c("Tetracyclines", "Other beta-lactam antibacterials"))
+  expect_identical(ab_atc_group2(c("OMC", "CPT"), language = NULL), c("Tetracyclines", "Other cephalosporins and penems"))
+  expect_identical(ab_atc_group2(c("PEN", "FLU", "RBC"), language = NULL), c("Beta-lactamase sensitive penicillins", "Triazole and tetrazole derivatives", "Cyclin-dependent kinase (CDK) inhibitors"))
+  # veterinary-only antimicrobials take their groups from the ATCvet code
+  expect_identical(ab_atc_group2("FOV", language = NULL), "Third-generation cephalosporins")
 })

@@ -33,7 +33,7 @@
 #' Functions to plot classes `sir`, `mic` and `disk`, with support for base \R and `ggplot2`.
 #'
 #' Especially the `scale_*_mic()` functions are relevant wrappers to plot MIC values for `ggplot2`. They allow custom MIC ranges and to plot intermediate log2 levels for missing MIC values.
-#' @param x,object Values created with [as.mic()], [as.disk()] or [as.sir()] (or their `random_*` variants, such as [random_mic()]).
+#' @param x,object Values created with [as.mic()], [as.disk()] or [as.sir()] (or their `random_*` variants, such as [random_mic()]). For [labels_taxonomy()], any values to use as labels, such as the breaks of an axis.
 #' @param mo Any (vector of) text that can be coerced to a valid microorganism code with [as.mo()].
 #' @param ab Any (vector of) text that can be coerced to a valid antimicrobial drug code with [as.ab()].
 #' @param guideline Interpretation guideline to use - the default is the latest included EUCAST guideline, see *Details*.
@@ -75,6 +75,12 @@
 #' * [scale_sir_colours()] allows to set colours to any aesthetic, even for `shape` or `linetype`.
 #' * [theme_sir()] is a [ggplot2 theme][ggplot2::theme()] with minimal distraction.
 #' * [labels_sir_count()] prints data labels on the bars with percentage and number of isolates, using [ggplot2::geom_text()].
+#'
+#' ### Taxonomic Names in Labels
+#'
+#' The function [labels_taxonomy()] prints taxonomic names in axis and legend labels in italics, as is the convention in microbiology, e.g., *E. coli* and *Klebsiella pneumoniae*. It can directly be used as labeller in `ggplot2`, e.g., `scale_x_discrete(labels = labels_taxonomy)`, and in base \R, e.g., `axis(1, at = 1:3, labels = labels_taxonomy(names))`. Other words, such as "Other" or "CoNS", stay upright. It uses [italicise_taxonomy()] with `type = "plotmath"`, which also works for titles. It returns an [expression] vector of the same length as `x`; other arguments in `...` are ignored.
+#'
+#' The plotting functions of this package apply this automatically wherever they show taxonomic names, e.g., in the facets and titles of [antibiogram()] plots, in the legend of [wisca_plot()], on the axes, legends and facets of [ggplot_sir()] and [facet_sir()], in [ggplot_pca()], and in the subtitles of MIC and disk diffusion plots.
 #'
 #' The interpretation of "I" will be named "Susceptible, incr. exp." (susceptible, increased exposure) for all EUCAST guidelines since 2019, and will be named "Intermediate" in all other cases.
 #'
@@ -225,6 +231,18 @@
 #' plot(some_disk_values, mo = "Escherichia coli", ab = "cipro", language = "nl")
 #'
 #' plot(some_sir_values)
+#'
+#' # Taxonomic names in italics using labels_taxonomy() ------------------
+#' bacteria <- data.frame(
+#'   name = c("E. coli", "Klebsiella pneumoniae", "CoNS", "Other"),
+#'   n = c(25, 18, 9, 6)
+#' )
+#' barplot(bacteria$n, names.arg = labels_taxonomy(bacteria$name))
+#' if (require("ggplot2")) {
+#'   ggplot(bacteria, aes(name, n)) +
+#'     geom_col() +
+#'     scale_x_discrete(labels = labels_taxonomy)
+#' }
 NULL
 
 #' @rawNamespace if(getRversion() >= "3.0.0") S3method(ggplot2::scale_type, mic)
@@ -1272,7 +1290,7 @@ plot_colours_subtitle_guideline <- function(x, mo, ab, guideline, colours_SIR, f
     sir <- as.character(sir)
     cols <- unname(plot_sir_colour_values(colours_SIR)[sir])
     cols[is.na(cols)] <- "#BEBEBE"
-    sub <- bquote(.(abname) ~ "-" ~ italic(.(moname)) ~ .(guideline_txt))
+    sub <- bquote(.(abname) ~ "-" ~ .(italicise_taxonomy(moname, type = "plotmath")[[1]]) ~ .(guideline_txt))
   } else {
     sir <- rep(NA_character_, length(x))
     cols <- "#BEBEBE"
@@ -1303,7 +1321,7 @@ facet_sir <- function(facet = c("interpretation", "antibiotic"), nrow = NULL) {
     facet <- "antibiotic"
   }
 
-  ggplot2::facet_wrap(facets = facet, scales = "free_x", nrow = nrow)
+  ggplot2::facet_wrap(facets = facet, scales = "free_x", nrow = nrow, labeller = labeller_taxonomy)
 }
 
 #' @rdname plot
@@ -1412,10 +1430,31 @@ theme_sir <- function() {
     )
 }
 
+#' @rdname plot
+#' @export
+labels_taxonomy <- function(x, ...) {
+  if (length(x) == 0) {
+    return(expression())
+  }
+  italicise_taxonomy(as.character(x), type = "plotmath")
+}
+
+# ggplot2 facet labeller that italicises taxonomic names in the strips
+labeller_taxonomy <- structure(
+  function(labels) {
+    lapply(labels, function(values) {
+      expr <- labels_taxonomy(values)
+      lapply(seq_along(expr), function(i) expr[i])
+    })
+  },
+  class = c("function", "labeller")
+)
+
 #' @rdname ggplot_sir
 #' @export
 labels_sir_count <- function(position = NULL,
                              x = "antibiotic",
+                             fill = "interpretation",
                              translate_ab = "name",
                              minimum = 30,
                              language = get_AMR_locale(),
@@ -1426,6 +1465,7 @@ labels_sir_count <- function(position = NULL,
   stop_ifnot_installed("ggplot2")
   meet_criteria(position, allow_class = "character", has_length = 1, is_in = c("fill", "stack", "dodge"), allow_NULL = TRUE)
   meet_criteria(x, allow_class = "character", has_length = 1)
+  meet_criteria(fill, allow_class = "character", has_length = 1)
   meet_criteria(translate_ab, allow_class = c("character", "logical"), has_length = 1, allow_NA = TRUE)
   meet_criteria(minimum, allow_class = c("numeric", "integer"), has_length = 1, is_positive_or_zero = TRUE, is_finite = TRUE)
   language <- validate_language(language)
@@ -1433,35 +1473,49 @@ labels_sir_count <- function(position = NULL,
   meet_criteria(datalabels.size, allow_class = c("numeric", "integer"), has_length = 1, is_positive = TRUE, is_finite = TRUE)
   meet_criteria(datalabels.colour, allow_class = "character", has_length = 1)
 
+  create_labels_sir_count(
+    position = position, x = x, fill = fill, facet = NULL, translate_ab = translate_ab,
+    minimum = minimum, language = language, guideline = guideline,
+    datalabels.size = datalabels.size, datalabels.colour = datalabels.colour
+  )
+}
+
+create_labels_sir_count <- function(position, x, fill, facet, translate_ab, minimum, language, guideline, datalabels.size, datalabels.colour) {
   if (is.null(position)) {
     position <- "fill"
   }
+  x <- normalise_sir_plot_var(x)
+  # labels are grouped like the bars of geom_sir(), so that they are placed on the right bar
+  vjust <- 0.5
   if (identical(position, "fill")) {
+    # centred in the bar segments
     position <- ggplot2::position_fill(vjust = 0.5, reverse = TRUE)
+  } else if (identical(position, "stack")) {
+    # centred in the bar segments
+    position <- ggplot2::position_stack(vjust = 0.5)
+  } else if (identical(position, "dodge")) {
+    # on top of the bars, with the default width of geom_col()
+    position <- ggplot2::position_dodge(width = 0.9)
+    vjust <- -0.5
   }
 
   x_name <- x
   ggplot2::geom_text(
-    mapping = utils::modifyList(ggplot2::aes(), list(label = str2lang("lbl"), x = str2lang(x), y = str2lang("value"))),
+    mapping = utils::modifyList(ggplot2::aes(), list(label = str2lang("lbl"), x = str2lang(x), y = str2lang("value"), group = str2lang(fill))),
     position = position,
     inherit.aes = FALSE,
     size = datalabels.size,
     colour = datalabels.colour,
     lineheight = 0.75,
-    data = function(x) {
-      transformed <- sir_df(
-        data = x,
-        translate_ab = translate_ab,
-        minimum = minimum,
-        language = language,
-        guideline = guideline
+    vjust = vjust,
+    data = function(data) {
+      # the same rows as the bars of geom_sir()
+      transformed <- sir_plot_data(
+        data = data, x = x_name, fill = fill, facet = facet, translate_ab = translate_ab,
+        minimum = minimum, language = language, guideline = guideline
       )
-      transformed$gr <- transformed[, x_name, drop = TRUE]
-      transformed %pm>%
-        pm_group_by(gr) %pm>%
-        pm_mutate(lbl = paste0("n=", isolates)) %pm>%
-        pm_ungroup() %pm>%
-        pm_select(-gr)
+      transformed$lbl <- paste0("n=", transformed$isolates)
+      transformed
     }
   )
 }

@@ -48,4 +48,37 @@ test_that("test-italicise_taxonomy.R", {
     italicise_taxonomy("test for E. coli", "html"),
     "test for <i>E. coli</i>"
   )
+
+  # species only after a genus or abbreviated genus, punctuation outside the italics
+  expect_identical(
+    italicise_taxonomy(c(
+      "Escherichia coli", "coli bacteria", "(S. aureus)", "E. coli,", "Other",
+      "Salmonella Typhimurium", "Streptococcus group A", "Staphylococcus spp.",
+      "Klebsiella pneumoniae subsp. ozaenae", "K. pneumoniae ozaenae", "Enterobacteriaceae", "", NA
+    )),
+    c(
+      "*Escherichia coli*", "coli bacteria", "(*S. aureus*)", "*E. coli*,", "Other",
+      "*Salmonella* Typhimurium", "*Streptococcus* group A", "*Staphylococcus* spp.",
+      "*Klebsiella pneumoniae* subsp. *ozaenae*", "*K. pneumoniae ozaenae*", "*Enterobacteriaceae*", "", NA
+    )
+  )
+
+  # plotmath, also used by labels_taxonomy()
+  expect_identical(
+    italicise_taxonomy(c("E. coli", "Other", "test for E. coli", NA), type = "plotmath"),
+    expression(italic("E. coli"), "Other", paste("test for ", italic("E. coli")), NA_character_)
+  )
+  expect_identical(
+    labels_taxonomy(factor(c("E. coli", "Other"))),
+    expression(italic("E. coli"), "Other")
+  )
+  expect_identical(labels_taxonomy(character(0)), expression())
+
+  # used internally by the plotting functions
+  expect_true(AMR:::contains_taxonomy(c("E. coli", "Other", NA)))
+  expect_false(AMR:::contains_taxonomy(c("Other", "CoNS", NA)))
+  expect_identical(
+    AMR:::labeller_taxonomy(list(mo = c("E. coli", "CoNS"))),
+    list(mo = list(expression(italic("E. coli")), expression("CoNS")))
+  )
 })

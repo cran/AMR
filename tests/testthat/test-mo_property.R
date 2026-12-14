@@ -45,6 +45,25 @@ test_that("test-mo_property.R", {
   expect_equal(mo_shortname("Staphylococcus aureus", Becker = "all", language = "en"), "CoPS")
   expect_equal(mo_shortname("Streptococcus agalactiae"), "S. agalactiae")
   expect_equal(mo_shortname("Streptococcus agalactiae", Lancefield = TRUE), "GBS")
+  # Salmonella serovars return the serovar, and all stay distinct
+  expect_equal(
+    mo_shortname(c("Salmonella Typhi", "Salmonella Goldcoast", "Salmonella Paratyphi A", "Salmonella enterica", "Salmonella enterica enterica", NA), language = NULL),
+    c("S. Typhi", "S. Goldcoast", "S. Paratyphi A", "S. enterica", "S. enterica", NA)
+  )
+  # Salmonella groups must not be abbreviated as streptococci
+  expect_equal(
+    mo_shortname(c("Salmonella group B", "Streptococcus group B"), language = NULL),
+    c("S. Group B", "GBS")
+  )
+  # all Lancefield groups are abbreviated, also when they share a letter with a Salmonella group
+  expect_equal(
+    mo_shortname(paste0("B_STRPT_GRP", LETTERS[1:12]), language = NULL),
+    paste0("G", LETTERS[1:12], "S")
+  )
+  expect_equal(mo_shortname("B_SLMNL_GRPE", language = NULL), "S. Group E")
+  expect_equal(mo_shortname("B_STRPT_ABCG", language = NULL), "S. Group A, B, C, G")
+  serovars <- microorganisms$mo[microorganisms$genus == "Salmonella" & microorganisms$subspecies %like_case% "^[A-Z]" & microorganisms$status == "accepted"]
+  expect_false(anyDuplicated(mo_shortname(serovars, language = NULL)) > 0)
 
   # check gram stain determination, to prevent we lag after a taxonomic renaming
   current_grampos_phyla <- c(
@@ -92,6 +111,25 @@ test_that("test-mo_property.R", {
   expect_equal(mo_subspecies("Escherichia coli"), "")
   expect_equal(mo_type("Escherichia coli", language = "en"), "Bacteria")
   expect_equal(mo_gramstain("Escherichia coli", language = "en"), "Gram-negative")
+  # Gram stain with morphology is translated as a whole, #352
+  expect_identical(mo_gramstain("B_ESCHR_COLI", add_morphology = TRUE, language = "en"), "Gram-negative rods")
+  expect_identical(mo_gramstain("B_ESCHR_COLI", add_morphology = TRUE, language = "nl"), "Gram-negatieve staven")
+  expect_identical(mo_gramstain("B_ESCHR_COLI", add_morphology = TRUE, language = "fr"), "Bacilles \u00e0 Gram n\u00e9gatif")
+  expect_identical(mo_gramstain("B_ESCHR_COLI", add_morphology = TRUE, language = "es"), "Bacilos gramnegativos")
+  expect_identical(mo_gramstain("B_TRPNM_PLLD", add_morphology = TRUE, language = "en"), "Gram-negative spirilla (presumed)")
+  expect_identical(mo_morphology("B_ESCHR_COLI", language = "nl"), "Staven")
+  expect_identical(mo_gramstain(c("B_ESCHR_COLI", "B_STPHY_AURS"), language = "ja"), c("\u30b0\u30e9\u30e0\u9670\u6027", "\u30b0\u30e9\u30e0\u967d\u6027"))
+  # every combination in the data has a translation in every language
+  bacteria <- AMR::microorganisms$mo[which(AMR::microorganisms$domain == "Bacteria" & !is.na(AMR::microorganisms$morphology))]
+  bacteria <- bacteria[!duplicated(paste(mo_gramstain(bacteria, language = NULL, keep_synonyms = TRUE), mo_morphology(bacteria, language = NULL, keep_synonyms = TRUE)))]
+  english <- mo_gramstain(bacteria, add_morphology = TRUE, language = "en", keep_synonyms = TRUE)
+  for (lang in setdiff(AMR:::LANGUAGES_SUPPORTED, "en")) {
+    translated <- mo_gramstain(bacteria, add_morphology = TRUE, language = lang, keep_synonyms = TRUE)
+    expect_false(any(translated == english | translated %like% "presumed"), info = lang)
+  }
+  # a missing morphology is not pasted as "NA"
+  no_morphology <- AMR::microorganisms$mo[which(AMR::microorganisms$domain == "Bacteria" & is.na(AMR::microorganisms$morphology))]
+  expect_false(any(mo_gramstain(no_morphology, add_morphology = TRUE, keep_synonyms = TRUE) %like% " NA$"))
   expect_inherits(mo_taxonomy("Escherichia coli"), "list")
   expect_equal(names(mo_taxonomy("Escherichia coli")), c(
     "domain", "kingdom", "phylum", "class", "order",
@@ -99,6 +137,10 @@ test_that("test-mo_property.R", {
   ))
   # (since the taxonomy update of October 2026, LPSN's basionym Bacillus coli is linked to E. coli)
   expect_true("Bacillus coli" %in% mo_synonyms("Escherichia coli"))
+  # renamed according to MycoBank, #351
+  expect_true("Candida auris" %in% mo_synonyms("Candidozyma auris"))
+  # renamed in more than one step
+  expect_true("Bacillus pasteuri" %in% mo_synonyms("Sporosarcina pasteurii"))
   expect_true(length(mo_synonyms("Candida albicans")) > 1)
   expect_inherits(mo_synonyms(c("Candida albicans", "Escherichia coli")), "list")
   expect_equal(names(mo_info("Escherichia coli")), c(
